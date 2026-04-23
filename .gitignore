@@ -1,0 +1,8 @@
+bin/
+obj/
+temp-build-output/
+*.user
+*.suo
+*.pdb
+Desktop.ini
+Thumbs.db
