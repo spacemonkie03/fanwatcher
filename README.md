@@ -2,11 +2,7 @@
 
 FanWatcher is a small Windows desktop app for viewing motherboard fan headers, RPM, control percentage, and board telemetry in one place.
 
-It was built around an ASUS `B650M-AYW WIFI` system and currently maps these header identifiers:
-
-- `/lpc/nct6799d/fan/0` -> `CHA_FAN1`
-- `/lpc/nct6799d/fan/1` -> `CPU_FAN`
-- `/lpc/nct6799d/fan/2` -> `CHA_FAN2`
+It now detects the motherboard model it is running on and applies board-specific header names when a matching board profile exists.
 
 ## What It Shows
 
@@ -41,10 +37,30 @@ dotnet build .\FanWatcher.csproj -c Debug
 
 ## Notes
 
-- Fan header names are currently mapped for the ASUS `B650M-AYW WIFI` board.
-- If your board uses different sensor identifiers, update the `HeaderNames` map in [Form1.cs](Form1.cs).
+- The app detects the motherboard name through LibreHardwareMonitor and loads board profiles from [boards.json](boards.json).
+- The current starter profile is for ASUS `B650M-AYW WIFI`.
+- If a board profile is not available, the app falls back to the hardware sensor name or generic labels like `Header 1`, `Header 2`, and so on.
 - If the app cannot see motherboard fan data, it writes diagnostics files to the Desktop.
 - `Start %` and `Stop %` are shown as `N/A` in standalone mode because those values are not exposed by hardware telemetry.
+
+## Adding a Board
+
+Add a new entry to [boards.json](boards.json):
+
+```json
+{
+  "boardNames": ["Example Board Name"],
+  "matchMode": "contains",
+  "sensorMappings": {
+    "/lpc/chip/fan/0": "CPU_FAN",
+    "/lpc/chip/control/0": "CPU_FAN"
+  }
+}
+```
+
+- `boardNames` can include one or more names or aliases.
+- `matchMode` can be `contains` or `exact`.
+- `sensorMappings` maps the raw LibreHardwareMonitor sensor path to the printed header name you want FanWatcher to show.
 
 ## Third-Party Components
 

@@ -15,17 +15,11 @@ public partial class Form1 : Form
     private readonly BindingList<BoardTelemetryRow> _temperatureRows = new();
     private readonly BindingList<BoardTelemetryRow> _voltageRows = new();
     private readonly Dictionary<string, FanStats> _statsByIdentifier = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, string> HeaderNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["/lpc/nct6799d/fan/0"] = "CHA_FAN1",
-        ["/lpc/nct6799d/control/0"] = "CHA_FAN1",
-        ["/lpc/nct6799d/fan/1"] = "CPU_FAN",
-        ["/lpc/nct6799d/control/1"] = "CPU_FAN",
-        ["/lpc/nct6799d/fan/2"] = "CHA_FAN2",
-        ["/lpc/nct6799d/control/2"] = "CHA_FAN2"
-    };
+    private readonly BoardProfileStore _boardProfiles = BoardProfileStore.Load();
     private bool _lhmOpened;
     private string _lastDiagnosticsPath = string.Empty;
+    private string _currentBoardName = "Unknown motherboard";
+    private bool _hasKnownBoardProfile;
     private readonly Computer _computer = new()
     {
         IsMotherboardEnabled = true,
@@ -147,7 +141,11 @@ public partial class Form1 : Form
             var voltageEntries = new List<BoardTelemetryRow>();
             var hardwareSnapshots = new List<HardwareSnapshot>();
 
-            foreach (var hardware in _computer.Hardware.Where(hardware => hardware.HardwareType == HardwareType.Motherboard))
+            var motherboards = _computer.Hardware.Where(hardware => hardware.HardwareType == HardwareType.Motherboard).ToList();
+            _currentBoardName = motherboards.FirstOrDefault()?.Name ?? "Unknown motherboard";
+            _hasKnownBoardProfile = _boardProfiles.HasBoardProfile(_currentBoardName);
+
+            foreach (var hardware in motherboards)
             {
                 CollectMotherboardHardware(hardware, fanEntries, temperatureEntries, voltageEntries, hardwareSnapshots);
             }
@@ -162,9 +160,9 @@ public partial class Form1 : Form
             ApplyRows(_temperatureRows, temperatureEntries);
             ApplyRows(_voltageRows, voltageEntries);
 
-            hintLabel.Text = "Standalone motherboard view powered directly by LibreHardwareMonitor. Showing active fan headers plus exposed motherboard temperatures and voltages.";
+            hintLabel.Text = BuildHintMessage();
             statusMessage =
-                $"Updated {DateTime.Now:T} | Active fans: {fanEntries.Count} | Temps: {temperatureEntries.Count} | Voltages: {voltageEntries.Count}";
+                $"Updated {DateTime.Now:T} | Board: {_currentBoardName} | Active fans: {fanEntries.Count} | Temps: {temperatureEntries.Count} | Voltages: {voltageEntries.Count}";
             return true;
         }
         catch (UnauthorizedAccessException)
@@ -260,24 +258,63 @@ public partial class Form1 : Form
 
     private string ResolveFanName(string fanIdentifier, string fallbackName, string? controlIdentifier)
     {
-        if (HeaderNames.TryGetValue(fanIdentifier, out var headerName))
+        if (_boardProfiles.TryResolveHeaderName(_currentBoardName, fanIdentifier, out var headerName))
             return headerName;
 
-        if (!string.IsNullOrWhiteSpace(controlIdentifier) && HeaderNames.TryGetValue(controlIdentifier, out headerName))
+        if (!string.IsNullOrWhiteSpace(controlIdentifier) && _boardProfiles.TryResolveHeaderName(_currentBoardName, controlIdentifier, out headerName))
             return headerName;
 
-        return BeautifyFanName(fallbackName, fanIdentifier);
+        return BeautifyFanName(fallbackName, fanIdentifier, controlIdentifier);
     }
 
-    private static string BeautifyFanName(string value, string? identifier = null)
+    private static string BeautifyFanName(string value, string? identifier = null, string? controlIdentifier = null)
     {
-        if (!string.IsNullOrWhiteSpace(identifier) && HeaderNames.TryGetValue(identifier, out var headerName))
-            return headerName;
+        if (!string.IsNullOrWhiteSpace(identifier))
+        {
+            var parsedFromIdentifier = BuildGenericHeaderName(identifier);
+            if (parsedFromIdentifier != null)
+                return parsedFromIdentifier;
+        }
 
-        if (HeaderNames.TryGetValue(value, out headerName))
-            return headerName;
+        if (!string.IsNullOrWhiteSpace(controlIdentifier))
+        {
+            var parsedFromControlIdentifier = BuildGenericHeaderName(controlIdentifier);
+            if (parsedFromControlIdentifier != null)
+                return parsedFromControlIdentifier;
+        }
+
+        if (!string.IsNullOrWhiteSpace(value) &&
+            value.StartsWith("Fan #", StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(value["Fan #".Length..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fanNumber))
+        {
+            return $"Header {fanNumber}";
+        }
 
         return value.Replace('_', ' ');
+    }
+
+    private string BuildHintMessage()
+    {
+        var profileNote = _hasKnownBoardProfile
+            ? "Known board profile matched. Showing board-specific header names."
+            : "Unknown board profile. Falling back to hardware names or generic header labels.";
+
+        return $"Detected motherboard: {_currentBoardName}. {profileNote} Profile source: {_boardProfiles.SourceDescription}. Showing active fan headers plus exposed motherboard temperatures and voltages.";
+    }
+
+    private static string? BuildGenericHeaderName(string identifier)
+    {
+        var sensorIndex = ExtractSensorIndex(identifier);
+        if (!sensorIndex.HasValue)
+            return null;
+
+        if (identifier.Contains("/fan/", StringComparison.OrdinalIgnoreCase) ||
+            identifier.Contains("/control/", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Header {sensorIndex.Value + 1}";
+        }
+
+        return null;
     }
 
     private FanStats GetStats(string identifier)
@@ -349,6 +386,9 @@ public partial class Form1 : Form
             builder.AppendLine($"Elevated: {ElevationHelper.IsRunningAsAdministrator()}");
             builder.AppendLine($"PawnIO Installed: {PawnIo.IsInstalled}");
             builder.AppendLine($"PawnIO Version: {PawnIo.Version}");
+            builder.AppendLine($"Detected Board: {_currentBoardName}");
+            builder.AppendLine($"Known Board Profile: {_hasKnownBoardProfile}");
+            builder.AppendLine($"Board Profile Source: {_boardProfiles.SourceDescription}");
             builder.AppendLine();
 
             foreach (var hardware in hardwareSnapshots)
@@ -383,6 +423,9 @@ public partial class Form1 : Form
             builder.AppendLine($"Elevated: {ElevationHelper.IsRunningAsAdministrator()}");
             builder.AppendLine($"PawnIO Installed: {PawnIo.IsInstalled}");
             builder.AppendLine($"PawnIO Version: {PawnIo.Version}");
+            builder.AppendLine($"Detected Board: {_currentBoardName}");
+            builder.AppendLine($"Known Board Profile: {_hasKnownBoardProfile}");
+            builder.AppendLine($"Board Profile Source: {_boardProfiles.SourceDescription}");
             builder.AppendLine();
 
             if (exception != null)

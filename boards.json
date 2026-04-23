@@ -1,0 +1,19 @@
+{
+  "boards": [
+    {
+      "boardNames": [
+        "ASUS B650M-AYW WIFI",
+        "B650M-AYW WIFI"
+      ],
+      "matchMode": "contains",
+      "sensorMappings": {
+        "/lpc/nct6799d/fan/0": "CHA_FAN1",
+        "/lpc/nct6799d/control/0": "CHA_FAN1",
+        "/lpc/nct6799d/fan/1": "CPU_FAN",
+        "/lpc/nct6799d/control/1": "CPU_FAN",
+        "/lpc/nct6799d/fan/2": "CHA_FAN2",
+        "/lpc/nct6799d/control/2": "CHA_FAN2"
+      }
+    }
+  ]
+}
